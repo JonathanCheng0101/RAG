@@ -1,0 +1,700 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Project Atlas RAG — Live Demo</title>
+  <style>
+    :root {
+      --bg: #f7f1e8;
+      --paper: rgba(255, 251, 245, 0.88);
+      --ink: #1e1c1a;
+      --muted: #6b625b;
+      --accent: #0f766e;
+      --accent-2: #c2410c;
+      --accent-3: #7c3aed;
+      --line: rgba(30, 28, 26, 0.12);
+      --shadow: 0 20px 60px rgba(76, 58, 43, 0.12);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: Georgia, "Times New Roman", serif;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at top left, rgba(15, 118, 110, 0.16), transparent 28%),
+        radial-gradient(circle at right, rgba(194, 65, 12, 0.14), transparent 24%),
+        linear-gradient(180deg, #f4ede2 0%, #f7f1e8 48%, #efe4d2 100%);
+    }
+
+    .shell {
+      width: min(1280px, calc(100% - 32px));
+      margin: 24px auto;
+      padding: 24px;
+      border: 1px solid var(--line);
+      border-radius: 24px;
+      background: var(--paper);
+      backdrop-filter: blur(14px);
+      box-shadow: var(--shadow);
+    }
+
+    /* ── Hero ─────────────────────────────────────────── */
+    .hero-label {
+      margin: 0 0 6px;
+      color: var(--accent-2);
+      text-transform: uppercase;
+      letter-spacing: 0.14em;
+      font-size: 0.72rem;
+      font-weight: 700;
+      font-family: "Trebuchet MS", sans-serif;
+    }
+
+    .title {
+      margin: 0 0 10px;
+      font-size: clamp(2rem, 5vw, 4rem);
+      line-height: 0.95;
+      letter-spacing: -0.04em;
+    }
+
+    .subtitle {
+      margin: 0;
+      max-width: 720px;
+      color: var(--muted);
+      font-size: 1rem;
+      line-height: 1.6;
+    }
+
+    .hero-card {
+      padding: 18px;
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      background: rgba(255, 255, 255, 0.55);
+    }
+
+    .hero-card p { margin: 0; color: var(--muted); line-height: 1.55; }
+
+    /* ── Metrics bar ───────────────────────────────────── */
+    .metrics-bar {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+
+    .metric-tile {
+      padding: 14px 16px;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: rgba(255, 255, 255, 0.6);
+      position: relative;
+    }
+
+    .metric-tile.accent  { border-color: rgba(15, 118, 110, 0.28); background: rgba(15, 118, 110, 0.05); }
+    .metric-tile.warn    { border-color: rgba(194, 65, 12, 0.28);  background: rgba(194, 65, 12, 0.05); }
+    .metric-tile.purple  { border-color: rgba(124, 58, 237, 0.28); background: rgba(124, 58, 237, 0.05); }
+
+    .metric-label {
+      display: block;
+      font-family: "Trebuchet MS", sans-serif;
+      font-size: 0.68rem;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+
+    .metric-value {
+      display: block;
+      font-size: 1.55rem;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1;
+    }
+
+    .metric-tile.accent .metric-value  { color: var(--accent); }
+    .metric-tile.warn   .metric-value  { color: var(--accent-2); }
+    .metric-tile.purple .metric-value  { color: var(--accent-3); }
+    .metric-tile        .metric-value  { color: var(--ink); }
+
+    .metric-sub {
+      display: block;
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-top: 3px;
+    }
+
+    .metrics-refresh {
+      font-family: "Trebuchet MS", sans-serif;
+      font-size: 0.75rem;
+      color: var(--muted);
+      text-align: right;
+      margin-bottom: 8px;
+    }
+
+    .metrics-refresh button {
+      border: none;
+      background: none;
+      cursor: pointer;
+      color: var(--accent);
+      font: inherit;
+      padding: 0;
+      text-decoration: underline;
+    }
+
+    /* ── Chart ─────────────────────────────────────────── */
+    .chart-section {
+      margin-bottom: 20px;
+      padding: 18px;
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      background: rgba(255, 255, 255, 0.55);
+    }
+
+    .chart-section h2 {
+      margin: 0 0 14px;
+      font-size: 1rem;
+      letter-spacing: -0.02em;
+      color: var(--muted);
+      font-family: "Trebuchet MS", sans-serif;
+      text-transform: uppercase;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      font-size: 0.72rem;
+    }
+
+    .bar-chart {
+      display: flex;
+      align-items: flex-end;
+      gap: 8px;
+      height: 100px;
+    }
+
+    .bar-col {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      height: 100%;
+      justify-content: flex-end;
+    }
+
+    .bar-fill {
+      width: 100%;
+      border-radius: 6px 6px 0 0;
+      background: linear-gradient(to top, var(--accent), rgba(15, 118, 110, 0.45));
+      transition: height 0.4s ease;
+      min-height: 2px;
+    }
+
+    .bar-lbl {
+      font-size: 0.65rem;
+      color: var(--muted);
+      font-family: "Trebuchet MS", sans-serif;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+      text-align: center;
+    }
+
+    .bar-val {
+      font-size: 0.7rem;
+      color: var(--ink);
+      font-family: "Trebuchet MS", sans-serif;
+      font-weight: 700;
+    }
+
+    /* ── Main layout ───────────────────────────────────── */
+    .layout {
+      display: grid;
+      grid-template-columns: 300px 1fr;
+      gap: 20px;
+    }
+
+    .panel {
+      padding: 20px;
+      border-radius: 20px;
+      border: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.58);
+    }
+
+    .panel h2 {
+      margin: 0 0 12px;
+      font-size: 1.1rem;
+      letter-spacing: -0.02em;
+    }
+
+    .quick-list { display: grid; gap: 10px; }
+
+    .quick-btn,
+    button[type="submit"] {
+      border: 0;
+      cursor: pointer;
+      transition: transform 120ms ease, opacity 120ms ease;
+    }
+
+    .quick-btn {
+      width: 100%;
+      padding: 12px 14px;
+      text-align: left;
+      border-radius: 14px;
+      background: linear-gradient(135deg, rgba(15, 118, 110, 0.1), rgba(15, 118, 110, 0.02));
+      color: var(--ink);
+      border: 1px solid rgba(15, 118, 110, 0.15);
+      font: inherit;
+      font-size: 0.9rem;
+      line-height: 1.4;
+    }
+
+    .quick-btn:hover { transform: translateY(-1px); opacity: 0.92; }
+
+    .composer { display: grid; gap: 14px; }
+
+    textarea {
+      width: 100%;
+      min-height: 120px;
+      resize: vertical;
+      padding: 16px;
+      border-radius: 16px;
+      border: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.9);
+      color: var(--ink);
+      font: inherit;
+      line-height: 1.5;
+      outline: none;
+    }
+
+    textarea:focus {
+      border-color: rgba(15, 118, 110, 0.5);
+      box-shadow: 0 0 0 4px rgba(15, 118, 110, 0.08);
+    }
+
+    .action-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+    }
+
+    button[type="submit"] {
+      padding: 12px 20px;
+      border-radius: 999px;
+      background: linear-gradient(135deg, var(--accent), #115e59);
+      color: white;
+      font: 600 0.95rem/1 "Trebuchet MS", sans-serif;
+      box-shadow: 0 8px 24px rgba(15, 118, 110, 0.22);
+    }
+
+    button[type="submit"]:hover { transform: translateY(-1px); }
+    button[type="submit"]:disabled { opacity: 0.55; cursor: not-allowed; transform: none; }
+
+    .hint  { color: var(--muted); font-size: 0.9rem; }
+    .status { min-height: 1.4em; color: var(--accent-2); font-size: 0.93rem; }
+
+    /* ── Answer area ───────────────────────────────────── */
+    .answer { margin-top: 18px; display: grid; gap: 16px; }
+
+    .answer-card, .meta-card, .citation, .chunk-card {
+      padding: 18px;
+      border-radius: 16px;
+      border: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.75);
+    }
+
+    .answer-label, .meta-label {
+      margin: 0 0 8px;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.14em;
+      font-size: 0.68rem;
+      font-weight: 700;
+      font-family: "Trebuchet MS", sans-serif;
+    }
+
+    .answer-text { margin: 0; font-size: 1.08rem; line-height: 1.75; }
+
+    /* cache hit banner */
+    .cache-banner {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-family: "Trebuchet MS", sans-serif;
+      font-size: 0.8rem;
+      font-weight: 700;
+    }
+    .cache-hit  { background: rgba(15, 118, 110, 0.12); color: var(--accent); border: 1px solid rgba(15, 118, 110, 0.25); }
+    .cache-miss { background: rgba(194, 65, 12, 0.1);   color: var(--accent-2); border: 1px solid rgba(194, 65, 12, 0.22); }
+
+    .timings-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 10px;
+    }
+
+    .timing-pill {
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: rgba(30, 28, 26, 0.06);
+      font-family: "Trebuchet MS", sans-serif;
+      font-size: 0.8rem;
+      color: var(--ink);
+    }
+
+    .timing-pill span { color: var(--muted); margin-right: 4px; }
+
+    .meta-grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .meta-value { margin: 0; font-size: 1.05rem; font-weight: 700; }
+    .meta-note  { margin: 6px 0 0; color: var(--muted); font-size: 0.88rem; }
+
+    .citation-list, .chunk-list { display: grid; gap: 12px; }
+
+    .chunk-card h3, .citation h3 { margin: 0 0 6px; font-size: 0.97rem; }
+    .chunk-card p,  .citation p  { margin: 0; color: var(--muted); line-height: 1.55; font-size: 0.92rem; }
+
+    .chunk-meta  { margin-top: 10px; font-size: 0.85rem; color: var(--accent-2); font-family: "Trebuchet MS", sans-serif; }
+    .citation-meta { margin-top: 10px; font-size: 0.85rem; color: var(--accent);   font-family: "Trebuchet MS", sans-serif; }
+
+    .location-badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 0.75rem;
+      font-weight: 700;
+      font-family: "Trebuchet MS", sans-serif;
+      margin-left: 6px;
+    }
+    .loc-cloud  { background: rgba(15, 118, 110, 0.12); color: var(--accent); }
+    .loc-onprem { background: rgba(124, 58, 237, 0.12); color: var(--accent-3); }
+
+    .empty {
+      padding: 22px;
+      border: 1px dashed rgba(30, 28, 26, 0.18);
+      border-radius: 18px;
+      color: var(--muted);
+      line-height: 1.6;
+      background: rgba(255, 255, 255, 0.35);
+    }
+
+    @media (max-width: 1000px) {
+      .hero, .layout { grid-template-columns: 1fr; }
+      .metrics-bar   { grid-template-columns: repeat(3, 1fr); }
+      .meta-grid     { grid-template-columns: 1fr 1fr; }
+    }
+
+    @media (max-width: 600px) {
+      .metrics-bar { grid-template-columns: 1fr 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+
+    <!-- Hero -->
+    <section style="margin-bottom: 20px;">
+      <p class="hero-label">Distributed Systems — Project Atlas RAG</p>
+      <p class="subtitle">
+        A RAG system built on AWS ECS. Documents are chunked, embedded with OpenAI,
+        and retrieved with FAISS. Queries go through a Redis queue and get processed by workers.
+      </p>
+      <h1 class="title" style="font-size: clamp(1.4rem, 3vw, 2.8rem); margin-top: 10px;">Ask the docs &amp; See the evidence.</h1>
+    </section>
+
+    <!-- Live metrics bar -->
+    <div class="metrics-refresh">
+      Auto-refreshes every 5 s &nbsp;·&nbsp; <button id="refreshNow">Refresh now</button>
+    </div>
+    <div class="metrics-bar" id="metricsBar">
+      <div class="metric-tile">
+        <span class="metric-label">Queue depth</span>
+        <span class="metric-value" id="m-queue">—</span>
+        <span class="metric-sub">pending jobs</span>
+      </div>
+      <div class="metric-tile accent">
+        <span class="metric-label">Total requests</span>
+        <span class="metric-value" id="m-total">—</span>
+        <span class="metric-sub">since last restart</span>
+      </div>
+      <div class="metric-tile accent">
+        <span class="metric-label">Cache hit rate</span>
+        <span class="metric-value" id="m-cache">—</span>
+        <span class="metric-sub">of completed requests</span>
+      </div>
+      <div class="metric-tile warn">
+        <span class="metric-label">Avg latency</span>
+        <span class="metric-value" id="m-avg">—</span>
+        <span class="metric-sub">end-to-end (s)</span>
+      </div>
+      <div class="metric-tile warn">
+        <span class="metric-label">p95 latency</span>
+        <span class="metric-value" id="m-p95">—</span>
+        <span class="metric-sub">end-to-end (s)</span>
+      </div>
+      <div class="metric-tile purple">
+        <span class="metric-label">In-flight</span>
+        <span class="metric-value" id="m-inflight">—</span>
+        <span class="metric-sub">queued + processing</span>
+      </div>
+    </div>
+
+    <!-- Per-minute throughput chart -->
+    <div class="chart-section" id="chartSection" style="display:none">
+      <h2>Throughput — requests per minute (last 10 min)</h2>
+      <div class="bar-chart" id="barChart"></div>
+    </div>
+
+    <!-- Q&A layout -->
+    <section class="layout">
+      <aside class="panel">
+        <h2>Quick Questions</h2>
+        <div class="quick-list" id="quickList"></div>
+      </aside>
+
+      <section class="panel">
+        <h2>Ask a Question</h2>
+        <form class="composer" id="askForm">
+          <textarea id="queryInput" placeholder="What is the disaster recovery RTO for Project Atlas?"></textarea>
+          <div class="action-row">
+            <button type="submit" id="submitBtn">Ask the RAG</button>
+            <span class="hint">Answers generated from top vector matches in <code>data/documents</code>.</span>
+          </div>
+          <div class="status" id="status"></div>
+        </form>
+
+        <div class="answer" id="answerArea">
+          <div class="empty">
+            Ask a question to see the answer, cache status, latency breakdown, and retrieved citations.
+          </div>
+        </div>
+      </section>
+    </section>
+
+  </main>
+
+  <script>
+    /* ── Quick questions ────────────────────────────────── */
+    const quickQuestions = [
+      "What is the disaster recovery RTO for Project Atlas?",
+      "Which regions are supported for production traffic?",
+      "How long are audit logs retained?",
+      "When should the database team be paged?",
+      "What happens after a severity one incident is resolved?",
+      "How does Redis reduce worker load?",
+      "What is the canary deployment size?",
+      "How does hybrid retrieval affect latency?",
+    ];
+
+    const quickList   = document.getElementById("quickList");
+    const askForm     = document.getElementById("askForm");
+    const queryInput  = document.getElementById("queryInput");
+    const answerArea  = document.getElementById("answerArea");
+    const statusEl    = document.getElementById("status");
+    const submitBtn   = document.getElementById("submitBtn");
+
+    quickQuestions.forEach((q) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "quick-btn";
+      btn.textContent = q;
+      btn.addEventListener("click", () => { queryInput.value = q; askQuestion(q); });
+      quickList.appendChild(btn);
+    });
+
+    /* ── Helpers ────────────────────────────────────────── */
+    function esc(v) {
+      return String(v)
+        .replaceAll("&", "&amp;").replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+    }
+
+    function locationBadge(loc) {
+      if (!loc) return "";
+      const cls = loc === "cloud" ? "loc-cloud" : "loc-onprem";
+      return `<span class="location-badge ${cls}">${esc(loc)}</span>`;
+    }
+
+    /* ── Metrics polling ────────────────────────────────── */
+    async function fetchMetrics() {
+      try {
+        const [summaryRes, analyticsRes] = await Promise.all([
+          fetch("/metrics/summary"),
+          fetch("/metrics/analytics"),
+        ]);
+        const summary   = await summaryRes.json();
+        const analytics = await analyticsRes.json();
+
+        const counts = summary.request_counts || {};
+        const completed = Number(analytics.completed || 0);
+        const cacheHits = Number(analytics.cache_hits || 0);
+        const hitRate   = completed > 0 ? Math.round(100 * cacheHits / completed) : 0;
+
+        document.getElementById("m-queue").textContent    = summary.queue_length ?? "0";
+        document.getElementById("m-total").textContent    = analytics.total_requests ?? "0";
+        document.getElementById("m-cache").textContent    = completed > 0 ? `${hitRate}%` : "—";
+        document.getElementById("m-avg").textContent      = analytics.avg_total_latency_s ?? "—";
+        document.getElementById("m-p95").textContent      = analytics.p95_total_latency_s ?? "—";
+        document.getElementById("m-inflight").textContent = analytics.in_flight ?? "0";
+
+        renderChart(analytics.recent_minutes || []);
+      } catch (e) {
+        console.warn("Metrics fetch failed:", e);
+      }
+    }
+
+    function renderChart(minutes) {
+      const section  = document.getElementById("chartSection");
+      const container = document.getElementById("barChart");
+      if (!minutes.length) { section.style.display = "none"; return; }
+
+      // Show oldest → newest left to right
+      const data = [...minutes].reverse();
+      const maxReqs = Math.max(...data.map(d => d.requests), 1);
+
+      section.style.display = "block";
+      container.innerHTML = data.map((d) => {
+        const heightPct = Math.round((d.requests / maxReqs) * 100);
+        const label = d.minute ? d.minute.slice(11, 16) : "?";
+        return `
+          <div class="bar-col">
+            <div class="bar-val">${d.requests}</div>
+            <div class="bar-fill" style="height:${heightPct}%"></div>
+            <div class="bar-lbl">${label}</div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    fetchMetrics();
+    setInterval(fetchMetrics, 5000);
+    document.getElementById("refreshNow").addEventListener("click", fetchMetrics);
+
+    /* ── RAG query ──────────────────────────────────────── */
+    function renderCitations(citations) {
+      if (!citations.length) return `<div class="empty">No citations returned.</div>`;
+      return `<div class="citation-list">${citations.map(c => `
+        <article class="citation">
+          <h3>${esc(c.title)}${locationBadge(c.location)}</h3>
+          <p>${esc(c.snippet)}</p>
+          <div class="citation-meta">doc: ${esc(c.doc_id)} &nbsp;·&nbsp; score: ${c.score}</div>
+        </article>
+      `).join("")}</div>`;
+    }
+
+    function renderTopChunks(chunks) {
+      if (!chunks.length) return `<div class="empty">No chunks retrieved.</div>`;
+      return `<div class="chunk-list">${chunks.map((c, i) => `
+        <article class="chunk-card">
+          <h3>#${i+1} — ${esc(c.title)}${locationBadge(c.location)}</h3>
+          <p>${esc(c.snippet)}</p>
+          <div class="chunk-meta">doc_id: ${esc(c.doc_id)} &nbsp;·&nbsp; score: ${c.score}</div>
+        </article>
+      `).join("")}</div>`;
+    }
+
+    function renderAnswer(p) {
+      const timings = p.timings_ms || {};
+      const totalMs = Object.values(timings).reduce((s, v) => s + v, 0);
+      const cached  = p.cached || p.redis_used;
+
+      const cacheBadge = cached
+        ? `<span class="cache-banner cache-hit">⚡ Cache hit</span>`
+        : `<span class="cache-banner cache-miss">⛁ Cache miss — full pipeline</span>`;
+
+      const timingPills = Object.entries(timings).map(([k, v]) =>
+        `<div class="timing-pill"><span>${k.replaceAll("_", " ")}:</span>${v} ms</div>`
+      ).join("");
+
+      answerArea.innerHTML = `
+        <section class="answer-card">
+          <p class="answer-label">Answer</p>
+          <p class="answer-text">${esc(p.result)}</p>
+          <div style="margin-top:12px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+            ${cacheBadge}
+            <span style="color:var(--muted);font-size:0.85rem">${totalMs} ms total</span>
+          </div>
+          ${timingPills ? `<div class="timings-row">${timingPills}</div>` : ""}
+        </section>
+
+        <section class="meta-card">
+          <p class="meta-label">Run Summary</p>
+          <div class="meta-grid">
+            <div>
+              <p class="meta-value">${esc(p.source || "none")}</p>
+              <p class="meta-note">source location</p>
+            </div>
+            <div>
+              <p class="meta-value">${esc(p.mode || "—")}</p>
+              <p class="meta-note">retrieval mode</p>
+            </div>
+            <div>
+              <p class="meta-value">${p.top_k_requested}</p>
+              <p class="meta-note">top-k requested</p>
+            </div>
+            <div>
+              <p class="meta-value">${p.retrieved_chunk_count}</p>
+              <p class="meta-note">chunks retrieved</p>
+            </div>
+            <div>
+              <p class="meta-value">${totalMs} ms</p>
+              <p class="meta-note">retrieval + generation</p>
+            </div>
+          </div>
+        </section>
+
+        <section>
+          <p class="meta-label" style="margin-bottom:8px">Top-K Chunks</p>
+          ${renderTopChunks(p.top_k_chunks || [])}
+        </section>
+
+        <section>
+          <p class="meta-label" style="margin-bottom:8px">Citations</p>
+          ${renderCitations(p.citations)}
+        </section>
+      `;
+    }
+
+    async function askQuestion(query) {
+      submitBtn.disabled = true;
+      statusEl.textContent = "Running vector retrieval and AI answer generation…";
+      answerArea.innerHTML = `<div class="empty">Building the query embedding, retrieving top chunks, and generating the answer…</div>`;
+
+      try {
+        const res = await fetch("/ask", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ query }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const payload = await res.json();
+        renderAnswer(payload);
+        statusEl.textContent = "Answer ready.";
+        fetchMetrics(); // refresh metrics after a query
+      } catch (err) {
+        answerArea.innerHTML = `<div class="empty">Request failed — check that the API is running and your OpenAI key is valid.</div>`;
+        statusEl.textContent = err.message;
+      } finally {
+        submitBtn.disabled = false;
+      }
+    }
+
+    askForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const q = queryInput.value.trim();
+      if (!q) { statusEl.textContent = "Enter a question first."; return; }
+      askQuestion(q);
+    });
+  </script>
+</body>
+</html>

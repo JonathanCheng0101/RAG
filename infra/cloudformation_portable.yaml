@@ -1,0 +1,916 @@
+---
+Parameters:
+  DBMasterPassword:
+    Type: String
+    NoEcho: true
+    Description: RDS master user password
+  OpenAIApiKey:
+    Type: String
+    NoEcho: true
+    Description: OpenAI API key
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Description: VPC ID to deploy into
+  ALBSecurityGroupId:
+    Type: AWS::EC2::SecurityGroup::Id
+    Description: Security group for the Application Load Balancer
+  ECSSecurityGroupId:
+    Type: AWS::EC2::SecurityGroup::Id
+    Description: Security group for ECS tasks and RDS
+  SubnetId1:
+    Type: AWS::EC2::Subnet::Id
+    Description: First subnet (for ALB, ECS, RDS)
+  SubnetId2:
+    Type: AWS::EC2::Subnet::Id
+    Description: Second subnet
+  SubnetId3:
+    Type: AWS::EC2::Subnet::Id
+    Description: Third subnet
+  SubnetId4:
+    Type: AWS::EC2::Subnet::Id
+    Description: Fourth subnet
+  SubnetId5:
+    Type: AWS::EC2::Subnet::Id
+    Description: Fifth subnet
+  SubnetId6:
+    Type: AWS::EC2::Subnet::Id
+    Description: Sixth subnet
+  AWSAccountId:
+    Type: String
+    Description: Your AWS Account ID (12-digit number)
+  AWSRegion:
+    Type: String
+    Default: us-east-1
+    Description: AWS region to deploy into
+  RDSEndpoint:
+    Type: String
+    Default: ragpostgres.c89o2caq4x7q.us-east-1.rds.amazonaws.com
+    Description: RDS instance endpoint hostname
+  RedisEndpoint:
+    Type: String
+    Default: rag-redis-ijck9e.serverless.use1.cache.amazonaws.com
+    Description: ElastiCache Redis endpoint hostname
+
+Resources:
+  # ── ECR Repositories ────────────────────────────────────────────────────────
+  ECRRepositoryRagapi:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::ECR::Repository"
+    DeletionPolicy: "Delete"
+    Properties:
+      RepositoryName: "rag-api"
+      EmptyOnDelete: true
+      ImageScanningConfiguration:
+        ScanOnPush: false
+      EncryptionConfiguration:
+        EncryptionType: "AES256"
+      ImageTagMutability: "MUTABLE"
+      Tags: []
+
+  ECRRepositoryRagworker:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::ECR::Repository"
+    DeletionPolicy: "Delete"
+    Properties:
+      RepositoryName: "rag-worker"
+      EmptyOnDelete: true
+      ImageScanningConfiguration:
+        ScanOnPush: false
+      EncryptionConfiguration:
+        EncryptionType: "AES256"
+      ImageTagMutability: "MUTABLE"
+      Tags: []
+
+  ECRRepositoryRagonprem:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::ECR::Repository"
+    DeletionPolicy: "Delete"
+    Properties:
+      RepositoryName: "rag-onprem"
+      EmptyOnDelete: true
+      ImageScanningConfiguration:
+        ScanOnPush: false
+      EncryptionConfiguration:
+        EncryptionType: "AES256"
+      ImageTagMutability: "MUTABLE"
+      Tags: []
+
+  # ── ECS Cluster ─────────────────────────────────────────────────────────────
+  ECSClusterDefault:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::ECS::Cluster"
+    DeletionPolicy: "Delete"
+    Properties:
+      ClusterName: "default"
+      CapacityProviders: []
+      ClusterSettings:
+      - Value: "disabled"
+        Name: "containerInsights"
+      DefaultCapacityProviderStrategy: []
+      Tags: []
+
+  # ── IAM Roles ────────────────────────────────────────────────────────────────
+  IAMRoleEcsTaskExecutionRole:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::IAM::Role"
+    DeletionPolicy: "Delete"
+    Properties:
+      Path: "/service-role/"
+      RoleName: "ecsTaskExecutionRole"
+      Description: "Allows access to other AWS service resources that are required to run Amazon ECS tasks."
+      ManagedPolicyArns:
+      - "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+        - Action: "sts:AssumeRole"
+          Effect: "Allow"
+          Condition:
+            StringEquals:
+              aws:SourceAccount: !Ref AWSAccountId
+            ArnEquals:
+              aws:SourceArn: !Sub "arn:aws:ecs:*:${AWSAccountId}:*"
+          Principal:
+            Service: "ecs-tasks.amazonaws.com"
+
+  IAMRoleAWSServiceRoleForECS:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::IAM::Role"
+    DeletionPolicy: "Delete"
+    Properties:
+      Path: "/aws-service-role/ecs.amazonaws.com/"
+      RoleName: "AWSServiceRoleForECS"
+      Description: "Policy to enable Amazon ECS to manage your EC2 instances and related resources."
+      ManagedPolicyArns:
+      - "arn:aws:iam::aws:policy/aws-service-role/AmazonECSServiceRolePolicy"
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+        - Action: "sts:AssumeRole"
+          Effect: "Allow"
+          Principal:
+            Service: "ecs.amazonaws.com"
+
+  IAMRoleAWSServiceRoleForElasticLoadBalancing:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::IAM::Role"
+    DeletionPolicy: "Delete"
+    Properties:
+      Path: "/aws-service-role/elasticloadbalancing.amazonaws.com/"
+      RoleName: "AWSServiceRoleForElasticLoadBalancing"
+      Description: "Allows ELB to call AWS services on your behalf."
+      ManagedPolicyArns:
+      - "arn:aws:iam::aws:policy/aws-service-role/AWSElasticLoadBalancingServiceRolePolicy"
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+        - Action: "sts:AssumeRole"
+          Effect: "Allow"
+          Principal:
+            Service: "elasticloadbalancing.amazonaws.com"
+
+  IAMRoleAWSServiceRoleForElastiCache:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::IAM::Role"
+    DeletionPolicy: "Delete"
+    Properties:
+      Path: "/aws-service-role/elasticache.amazonaws.com/"
+      RoleName: "AWSServiceRoleForElastiCache"
+      Description: "This policy allows ElastiCache to manage AWS resources on your behalf as necessary for managing your cache."
+      ManagedPolicyArns:
+      - "arn:aws:iam::aws:policy/aws-service-role/ElastiCacheServiceRolePolicy"
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+        - Action: "sts:AssumeRole"
+          Effect: "Allow"
+          Principal:
+            Service: "elasticache.amazonaws.com"
+
+  IAMRoleAWSServiceRoleForApplicationAutoScalingECSService:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::IAM::Role"
+    DeletionPolicy: "Delete"
+    Properties:
+      Path: "/aws-service-role/ecs.application-autoscaling.amazonaws.com/"
+      RoleName: "AWSServiceRoleForApplicationAutoScaling_ECSService"
+      ManagedPolicyArns:
+      - "arn:aws:iam::aws:policy/aws-service-role/AWSApplicationAutoscalingECSServicePolicy"
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+        - Action: "sts:AssumeRole"
+          Effect: "Allow"
+          Principal:
+            Service: "ecs.application-autoscaling.amazonaws.com"
+
+  IAMRoleEcsInfrastructureRoleForExpressServices:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::IAM::Role"
+    DeletionPolicy: "Delete"
+    Properties:
+      Path: "/service-role/"
+      RoleName: "ecsInfrastructureRoleForExpressServices"
+      Description: "This role allows Amazon ECS to manage resources associated with Amazon ECS Express services."
+      ManagedPolicyArns:
+      - "arn:aws:iam::aws:policy/service-role/AmazonECSInfrastructureRoleforExpressGatewayServices"
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+        - Action: "sts:AssumeRole"
+          Effect: "Allow"
+          Condition:
+            StringEquals:
+              aws:SourceAccount: !Ref AWSAccountId
+            ArnEquals:
+              aws:SourceArn: !Sub "arn:aws:ecs:*:${AWSAccountId}:*"
+          Principal:
+            Service: "ecs.amazonaws.com"
+
+  # ── ECS Task Definitions ─────────────────────────────────────────────────────
+  ECSTaskDefinitionRagApi:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::ECS::TaskDefinition"
+    DeletionPolicy: "Delete"
+    Properties:
+      Family: "rag-api"
+      Memory: "3072"
+      Cpu: "1024"
+      RequiresCompatibilities:
+      - "FARGATE"
+      NetworkMode: "awsvpc"
+      EnableFaultInjection: false
+      ExecutionRoleArn: !Sub "arn:aws:iam::${AWSAccountId}:role/service-role/ecsTaskExecutionRole"
+      RuntimePlatform:
+        OperatingSystemFamily: "LINUX"
+        CpuArchitecture: "ARM64"
+      Volumes: []
+      PlacementConstraints: []
+      InferenceAccelerators: []
+      ContainerDefinitions:
+      - Name: "api"
+        Image: !Sub "${AWSAccountId}.dkr.ecr.${AWSRegion}.amazonaws.com/rag-api:latest"
+        Essential: true
+        Cpu: 0
+        Command:
+        - "uvicorn"
+        - "api.main:app"
+        - "--host"
+        - "0.0.0.0"
+        - "--port"
+        - "8000"
+        PortMappings:
+        - ContainerPort: 8000
+          HostPort: 8000
+          Protocol: "tcp"
+          AppProtocol: "http"
+          Name: "api-8000-tcp"
+        Environment:
+        - Name: "QUEUE_NAME"
+          Value: "query-jobs"
+        - Name: "DOCUMENT_DIR"
+          Value: "data/documents"
+        - Name: "DATABASE_SSLMODE"
+          Value: "require"
+        - Name: "DATABASE_URL"
+          Value: !Sub "postgresql://postgres:${DBMasterPassword}@${RDSEndpoint}:5432/postgres"
+        - Name: "OPENAI_API_KEY"
+          Value: !Ref OpenAIApiKey
+        - Name: "REDIS_URL"
+          Value: !Sub "rediss://${RedisEndpoint}:6379/0"
+        LogConfiguration:
+          LogDriver: "awslogs"
+          Options:
+            awslogs-group: "/ecs/rag-api"
+            awslogs-create-group: "true"
+            awslogs-region: "us-east-1"
+            awslogs-stream-prefix: "ecs"
+          SecretOptions: []
+        Secrets: []
+        VolumesFrom: []
+        MountPoints: []
+        DependsOn: []
+        EntryPoint: []
+        ExtraHosts: []
+        DnsServers: []
+        DnsSearchDomains: []
+        DockerLabels: {}
+        DockerSecurityOptions: []
+        SystemControls: []
+        ResourceRequirements: []
+        EnvironmentFiles: []
+        Links: []
+        CredentialSpecs: []
+        Ulimits: []
+      Tags: []
+
+  ECSTaskDefinitionRagWorker:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::ECS::TaskDefinition"
+    DeletionPolicy: "Delete"
+    Properties:
+      Family: "rag-worker"
+      Memory: "2048"
+      Cpu: "512"
+      RequiresCompatibilities:
+      - "FARGATE"
+      NetworkMode: "awsvpc"
+      EnableFaultInjection: false
+      ExecutionRoleArn: !Sub "arn:aws:iam::${AWSAccountId}:role/service-role/ecsTaskExecutionRole"
+      RuntimePlatform:
+        OperatingSystemFamily: "LINUX"
+        CpuArchitecture: "ARM64"
+      Volumes: []
+      PlacementConstraints: []
+      InferenceAccelerators: []
+      ContainerDefinitions:
+      - Name: "worker"
+        Image: !Sub "${AWSAccountId}.dkr.ecr.${AWSRegion}.amazonaws.com/rag-worker:latest"
+        Essential: true
+        Cpu: 0
+        Command:
+        - "python"
+        - "-m"
+        - "worker.main"
+        PortMappings: []
+        Environment:
+        - Name: "QUEUE_NAME"
+          Value: "query-jobs"
+        - Name: "DOCUMENT_DIR"
+          Value: "data/documents"
+        - Name: "DATABASE_SSLMODE"
+          Value: "require"
+        - Name: "DATABASE_URL"
+          Value: !Sub "postgresql://postgres:${DBMasterPassword}@${RDSEndpoint}:5432/postgres"
+        - Name: "OPENAI_API_KEY"
+          Value: !Ref OpenAIApiKey
+        - Name: "REDIS_URL"
+          Value: !Sub "rediss://${RedisEndpoint}:6379/0"
+        LogConfiguration:
+          LogDriver: "awslogs"
+          Options:
+            awslogs-group: "/ecs/rag-worker"
+            awslogs-create-group: "true"
+            awslogs-region: "us-east-1"
+            awslogs-stream-prefix: "ecs"
+          SecretOptions: []
+        Secrets: []
+        VolumesFrom: []
+        MountPoints: []
+        DependsOn: []
+        EntryPoint: []
+        ExtraHosts: []
+        DnsServers: []
+        DnsSearchDomains: []
+        DockerLabels: {}
+        DockerSecurityOptions: []
+        SystemControls: []
+        ResourceRequirements: []
+        EnvironmentFiles: []
+        Links: []
+        CredentialSpecs: []
+        Ulimits: []
+      Tags: []
+
+  ECSTaskDefinitionRagOnprem:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::ECS::TaskDefinition"
+    DeletionPolicy: "Delete"
+    Properties:
+      Family: "rag-onprem"
+      Memory: "1024"
+      Cpu: "512"
+      RequiresCompatibilities:
+      - "FARGATE"
+      NetworkMode: "awsvpc"
+      EnableFaultInjection: false
+      ExecutionRoleArn: !Sub "arn:aws:iam::${AWSAccountId}:role/service-role/ecsTaskExecutionRole"
+      RuntimePlatform:
+        OperatingSystemFamily: "LINUX"
+        CpuArchitecture: "ARM64"
+      Volumes: []
+      PlacementConstraints: []
+      InferenceAccelerators: []
+      ContainerDefinitions:
+      - Name: "onprem"
+        Image: !Sub "${AWSAccountId}.dkr.ecr.${AWSRegion}.amazonaws.com/rag-onprem:latest"
+        Essential: true
+        Cpu: 0
+        WorkingDirectory: "/app"
+        Command:
+        - "uvicorn"
+        - "onprem.main:app"
+        - "--host"
+        - "0.0.0.0"
+        - "--port"
+        - "8001"
+        PortMappings:
+        - ContainerPort: 8001
+          HostPort: 8001
+          Protocol: "tcp"
+          AppProtocol: "http"
+          Name: "onprem-8001-tcp"
+        Environment:
+        - Name: "DOCUMENT_DIR"
+          Value: "data/documents"
+        - Name: "ONPREM_LATENCY_MIN"
+          Value: "0.3"
+        - Name: "ONPREM_LATENCY_MAX"
+          Value: "1.2"
+        LogConfiguration:
+          LogDriver: "awslogs"
+          Options:
+            awslogs-group: "/ecs/rag-onprem"
+            awslogs-create-group: "true"
+            awslogs-region: "us-east-1"
+            awslogs-stream-prefix: "ecs"
+          SecretOptions: []
+        Secrets: []
+        VolumesFrom: []
+        MountPoints: []
+        DependsOn: []
+        EntryPoint: []
+        ExtraHosts: []
+        DnsServers: []
+        DnsSearchDomains: []
+        DockerLabels: {}
+        DockerSecurityOptions: []
+        SystemControls: []
+        ResourceRequirements: []
+        EnvironmentFiles: []
+        Links: []
+        CredentialSpecs: []
+        Ulimits: []
+      Tags: []
+
+  # ── Networking ───────────────────────────────────────────────────────────────
+  EC2DHCPOptions:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::DHCPOptions"
+    DeletionPolicy: "Delete"
+    Properties:
+      DomainName: "ec2.internal"
+      DomainNameServers:
+      - "AmazonProvidedDNS"
+      Tags: []
+
+  EC2VPCDHCPOptionsAssociation:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::VPCDHCPOptionsAssociation"
+    DeletionPolicy: "Delete"
+    Properties:
+      VpcId: !Ref VpcId
+      DhcpOptionsId: !Ref EC2DHCPOptions
+
+  EC2NetworkAcl:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::NetworkAcl"
+    DeletionPolicy: "Delete"
+    Properties:
+      VpcId: !Ref VpcId
+      Tags: []
+
+  EC2SubnetSZ:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::Subnet"
+    DeletionPolicy: "Delete"
+    Properties:
+      VpcId: !Ref VpcId
+      CidrBlock: "172.31.32.0/20"
+      AvailabilityZone: "us-east-1a"
+      AvailabilityZoneId: "use1-az6"
+      MapPublicIpOnLaunch: true
+      EnableDns64: false
+      Ipv6Native: false
+      PrivateDnsNameOptionsOnLaunch:
+        HostnameType: "ip-name"
+        EnableResourceNameDnsARecord: false
+        EnableResourceNameDnsAAAARecord: false
+      Tags: []
+
+  EC2SubnetX0:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::Subnet"
+    DeletionPolicy: "Delete"
+    Properties:
+      VpcId: !Ref VpcId
+      CidrBlock: "172.31.0.0/20"
+      AvailabilityZone: "us-east-1b"
+      AvailabilityZoneId: "use1-az1"
+      MapPublicIpOnLaunch: true
+      EnableDns64: false
+      Ipv6Native: false
+      PrivateDnsNameOptionsOnLaunch:
+        HostnameType: "ip-name"
+        EnableResourceNameDnsARecord: false
+        EnableResourceNameDnsAAAARecord: false
+      Tags: []
+
+  EC2SubnetM9:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::Subnet"
+    DeletionPolicy: "Delete"
+    Properties:
+      VpcId: !Ref VpcId
+      CidrBlock: "172.31.80.0/20"
+      AvailabilityZone: "us-east-1c"
+      AvailabilityZoneId: "use1-az2"
+      MapPublicIpOnLaunch: true
+      EnableDns64: false
+      Ipv6Native: false
+      PrivateDnsNameOptionsOnLaunch:
+        HostnameType: "ip-name"
+        EnableResourceNameDnsARecord: false
+        EnableResourceNameDnsAAAARecord: false
+      Tags: []
+
+  EC2SubnetED:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::Subnet"
+    DeletionPolicy: "Delete"
+    Properties:
+      VpcId: !Ref VpcId
+      CidrBlock: "172.31.16.0/20"
+      AvailabilityZone: "us-east-1d"
+      AvailabilityZoneId: "use1-az4"
+      MapPublicIpOnLaunch: true
+      EnableDns64: false
+      Ipv6Native: false
+      PrivateDnsNameOptionsOnLaunch:
+        HostnameType: "ip-name"
+        EnableResourceNameDnsARecord: false
+        EnableResourceNameDnsAAAARecord: false
+      Tags: []
+
+  EC2Subnet:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::Subnet"
+    DeletionPolicy: "Delete"
+    Properties:
+      VpcId: !Ref VpcId
+      CidrBlock: "172.31.48.0/20"
+      AvailabilityZone: "us-east-1e"
+      AvailabilityZoneId: "use1-az3"
+      MapPublicIpOnLaunch: true
+      EnableDns64: false
+      Ipv6Native: false
+      PrivateDnsNameOptionsOnLaunch:
+        HostnameType: "ip-name"
+        EnableResourceNameDnsARecord: false
+        EnableResourceNameDnsAAAARecord: false
+      Tags: []
+
+  EC2SubnetVI:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::Subnet"
+    DeletionPolicy: "Delete"
+    Properties:
+      VpcId: !Ref VpcId
+      CidrBlock: "172.31.64.0/20"
+      AvailabilityZone: "us-east-1f"
+      AvailabilityZoneId: "use1-az5"
+      MapPublicIpOnLaunch: true
+      EnableDns64: false
+      Ipv6Native: false
+      PrivateDnsNameOptionsOnLaunch:
+        HostnameType: "ip-name"
+        EnableResourceNameDnsARecord: false
+        EnableResourceNameDnsAAAARecord: false
+      Tags: []
+
+  EC2SubnetNetworkAclAssociation:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::SubnetNetworkAclAssociation"
+    DeletionPolicy: "Delete"
+    Properties:
+      NetworkAclId: !Ref EC2NetworkAcl
+      SubnetId: !Ref SubnetId5
+
+  EC2SubnetNetworkAclAssociationM1:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::SubnetNetworkAclAssociation"
+    DeletionPolicy: "Delete"
+    Properties:
+      NetworkAclId: !Ref EC2NetworkAcl
+      SubnetId: !Ref SubnetId4
+
+  EC2SubnetNetworkAclAssociationHt:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::SubnetNetworkAclAssociation"
+    DeletionPolicy: "Delete"
+    Properties:
+      NetworkAclId: !Ref EC2NetworkAcl
+      SubnetId: !Ref SubnetId3
+
+  EC2SubnetNetworkAclAssociationNk:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::SubnetNetworkAclAssociation"
+    DeletionPolicy: "Delete"
+    Properties:
+      NetworkAclId: !Ref EC2NetworkAcl
+      SubnetId: !Ref SubnetId2
+
+  EC2SubnetNetworkAclAssociationKR:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::SubnetNetworkAclAssociation"
+    DeletionPolicy: "Delete"
+    Properties:
+      NetworkAclId: !Ref EC2NetworkAcl
+      SubnetId: !Ref SubnetId1
+
+  EC2SubnetNetworkAclAssociationBX:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::SubnetNetworkAclAssociation"
+    DeletionPolicy: "Delete"
+    Properties:
+      NetworkAclId: !Ref EC2NetworkAcl
+      SubnetId: !Ref SubnetId6
+
+  # ── Security Groups ──────────────────────────────────────────────────────────
+  EC2SecurityGroupAq:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::SecurityGroup"
+    DeletionPolicy: "Delete"
+    Properties:
+      GroupName: "rag-alb-sg"
+      GroupDescription: "ALB security group"
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+      - CidrIp: "0.0.0.0/0"
+        IpProtocol: "tcp"
+        FromPort: 80
+        ToPort: 80
+      SecurityGroupEgress:
+      - CidrIp: "0.0.0.0/0"
+        IpProtocol: "-1"
+        FromPort: -1
+        ToPort: -1
+
+  EC2SecurityGroupUY:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::SecurityGroup"
+    DeletionPolicy: "Delete"
+    Properties:
+      GroupName: "default"
+      GroupDescription: "default VPC security group"
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+      - IpProtocol: "-1"
+        FromPort: -1
+        ToPort: -1
+        SourceSecurityGroupId: !Ref ECSSecurityGroupId
+        SourceSecurityGroupOwnerId: !Ref AWSAccountId
+      - IpProtocol: "tcp"
+        FromPort: 8000
+        ToPort: 8000
+        SourceSecurityGroupId: !Ref ALBSecurityGroupId
+        SourceSecurityGroupOwnerId: !Ref AWSAccountId
+      SecurityGroupEgress:
+      - CidrIp: "0.0.0.0/0"
+        IpProtocol: "-1"
+        FromPort: -1
+        ToPort: -1
+
+  EC2SecurityGroup:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::SecurityGroup"
+    DeletionPolicy: "Delete"
+    Properties:
+      GroupName: "rag-postgres-sg"
+      GroupDescription: "Created by RDS management console"
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+      - IpProtocol: "tcp"
+        FromPort: 5432
+        ToPort: 5432
+        SourceSecurityGroupId: !Ref ECSSecurityGroupId
+        SourceSecurityGroupOwnerId: !Ref AWSAccountId
+      SecurityGroupEgress:
+      - CidrIp: "0.0.0.0/0"
+        IpProtocol: "-1"
+        FromPort: -1
+        ToPort: -1
+
+  # ── VPC Endpoints (ElastiCache) ──────────────────────────────────────────────
+  EC2VPCEndpoint:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::VPCEndpoint"
+    DeletionPolicy: "Delete"
+    Properties:
+      VpcId: !Ref VpcId
+      VpcEndpointType: "Interface"
+      ServiceName: "com.amazonaws.elasticache.serverless.us-east-1.vpce-svc-08f68eb3e89c19eab"
+      PrivateDnsEnabled: false
+      IpAddressType: "ipv4"
+      ServiceRegion: "us-east-1"
+      SecurityGroupIds:
+      - !Ref ECSSecurityGroupId
+      SubnetIds:
+      - !Ref EC2SubnetSZ
+      - !Ref EC2SubnetM9
+      - !Ref EC2SubnetX0
+      RouteTableIds: []
+      PolicyDocument:
+        Statement:
+        - Resource: "*"
+          Action: "*"
+          Effect: "Allow"
+          Principal: "*"
+      Tags:
+      - Key: "AmazonElastiCacheManaged"
+        Value: "true"
+
+  EC2VPCEndpointHr:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::EC2::VPCEndpoint"
+    DeletionPolicy: "Delete"
+    Properties:
+      VpcId: !Ref VpcId
+      VpcEndpointType: "Interface"
+      ServiceName: "com.amazonaws.elasticache.serverless.us-east-1.vpce-svc-0c16766eee722f4eb"
+      PrivateDnsEnabled: false
+      IpAddressType: "ipv4"
+      ServiceRegion: "us-east-1"
+      SecurityGroupIds:
+      - !Ref ECSSecurityGroupId
+      SubnetIds:
+      - !Ref EC2SubnetSZ
+      - !Ref EC2SubnetM9
+      - !Ref EC2SubnetX0
+      RouteTableIds: []
+      PolicyDocument:
+        Statement:
+        - Resource: "*"
+          Action: "*"
+          Effect: "Allow"
+          Principal: "*"
+      Tags:
+      - Key: "AmazonElastiCacheManaged"
+        Value: "true"
+
+  # ── RDS ──────────────────────────────────────────────────────────────────────
+  RDSDBSubnetGroup:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::RDS::DBSubnetGroup"
+    DeletionPolicy: "Delete"
+    Properties:
+      DBSubnetGroupName: "default"
+      DBSubnetGroupDescription: "Created from the RDS Management Console"
+      SubnetIds:
+      - !Ref SubnetId1
+      - !Ref SubnetId2
+      - !Ref SubnetId3
+      - !Ref SubnetId4
+      - !Ref SubnetId5
+      - !Ref SubnetId6
+
+  RDSDBInstance:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::RDS::DBInstance"
+    DeletionPolicy: "Delete"
+    Properties:
+      DBInstanceIdentifier: "ragpostgres"
+      DBInstanceClass: "db.t4g.micro"
+      Engine: "postgres"
+      EngineVersion: "17.6"
+      MasterUsername: "postgres"
+      MasterUserPassword: !Ref DBMasterPassword
+      AllocatedStorage: "20"
+      MaxAllocatedStorage: 1000
+      StorageType: "gp2"
+      StorageEncrypted: true
+      MultiAZ: false
+      PubliclyAccessible: false
+      DBSubnetGroupName: "default"
+      VPCSecurityGroups:
+      - !Ref ECSSecurityGroupId
+      DBSecurityGroups: []
+      DBParameterGroupName: "default.postgres17"
+      OptionGroupName: "default:postgres-17"
+      BackupRetentionPeriod: 1
+      PreferredBackupWindow: "10:08-10:38"
+      PreferredMaintenanceWindow: "sun:05:56-sun:06:26"
+      AutoMinorVersionUpgrade: true
+      DeletionProtection: false
+      EnablePerformanceInsights: true
+      PerformanceInsightsRetentionPeriod: 7
+      MonitoringInterval: 0
+      CopyTagsToSnapshot: true
+      NetworkType: "IPV4"
+      AvailabilityZone: "us-east-1c"
+      Port: "5432"
+      LicenseModel: "postgresql-license"
+      StorageThroughput: 0
+      DedicatedLogVolume: false
+      ManageMasterUserPassword: false
+      EnableIAMDatabaseAuthentication: false
+      BackupTarget: "region"
+      CACertificateIdentifier: "rds-ca-rsa2048-g1"
+      EngineLifecycleSupport: "open-source-rds-extended-support-disabled"
+      DatabaseInsightsMode: "standard"
+      EnableCloudwatchLogsExports: []
+      AssociatedRoles: []
+      ProcessorFeatures: []
+      AdditionalStorageVolumes: []
+      Tags: []
+
+  # ── ElastiCache ───────────────────────────────────────────────────────────────
+  ElastiCacheUser:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::ElastiCache::User"
+    DeletionPolicy: "Delete"
+    Properties:
+      UserId: "default"
+      UserName: "default"
+      Engine: "redis"
+      Tags: []
+
+  # ── Load Balancer ─────────────────────────────────────────────────────────────
+  ALB:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::ElasticLoadBalancingV2::LoadBalancer"
+    DeletionPolicy: "Delete"
+    Properties:
+      Name: "rag-alb"
+      Type: "application"
+      Scheme: "internet-facing"
+      IpAddressType: "ipv4"
+      SecurityGroups:
+      - !Ref ALBSecurityGroupId
+      Subnets:
+      - !Ref SubnetId1
+      - !Ref SubnetId2
+      - !Ref SubnetId3
+      EnablePrefixForIpv6SourceNat: "off"
+      LoadBalancerAttributes:
+      - Key: "routing.http2.enabled"
+        Value: "true"
+      - Key: "idle_timeout.timeout_seconds"
+        Value: "60"
+      - Key: "deletion_protection.enabled"
+        Value: "false"
+      - Key: "load_balancing.cross_zone.enabled"
+        Value: "true"
+      - Key: "routing.http.desync_mitigation_mode"
+        Value: "defensive"
+      - Key: "routing.http.xff_header_processing.mode"
+        Value: "append"
+      Tags: []
+
+  ALBTargetGroup:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::ElasticLoadBalancingV2::TargetGroup"
+    DeletionPolicy: "Delete"
+    Properties:
+      Name: "rag-api-tg"
+      Protocol: "HTTP"
+      Port: 8000
+      TargetType: "ip"
+      IpAddressType: "ipv4"
+      VpcId: !Ref VpcId
+      ProtocolVersion: "HTTP1"
+      HealthCheckEnabled: true
+      HealthCheckProtocol: "HTTP"
+      HealthCheckPath: "/health"
+      HealthCheckPort: "traffic-port"
+      HealthCheckIntervalSeconds: 30
+      HealthCheckTimeoutSeconds: 5
+      HealthyThresholdCount: 5
+      UnhealthyThresholdCount: 2
+      Matcher:
+        HttpCode: "200"
+      Targets: []
+      TargetGroupAttributes:
+      - Key: "deregistration_delay.timeout_seconds"
+        Value: "300"
+      - Key: "stickiness.enabled"
+        Value: "false"
+      - Key: "load_balancing.algorithm.type"
+        Value: "round_robin"
+      Tags: []
+
+  ALBListener:
+    UpdateReplacePolicy: "Delete"
+    Type: "AWS::ElasticLoadBalancingV2::Listener"
+    DeletionPolicy: "Delete"
+    Properties:
+      LoadBalancerArn: !Ref ALB
+      Protocol: "HTTP"
+      Port: 80
+      DefaultActions:
+      - Type: "forward"
+        Order: 1
+        TargetGroupArn: !Ref ALBTargetGroup
+        ForwardConfig:
+          TargetGroups:
+          - TargetGroupArn: !Ref ALBTargetGroup
+            Weight: 1
+          TargetGroupStickinessConfig:
+            Enabled: false
+            DurationSeconds: 3600

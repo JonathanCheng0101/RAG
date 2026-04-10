@@ -1,0 +1,57 @@
+services:
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: rag
+      POSTGRES_PASSWORD: rag
+      POSTGRES_DB: rag
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  onprem:
+    build: .
+    command: uvicorn onprem.main:app --host 0.0.0.0 --port 8001
+    environment:
+      DOCUMENT_DIR: data/documents
+      ONPREM_LATENCY_MIN: "0.3"
+      ONPREM_LATENCY_MAX: "1.2"
+    ports:
+      - "8001:8001"
+
+  api:
+    build: .
+    command: uvicorn api.main:app --host 0.0.0.0 --port 8000
+    env_file: .env
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      DATABASE_URL: postgresql://rag:rag@postgres:5432/rag
+      ONPREM_SERVICE_URL: http://onprem:8001
+    depends_on:
+      - redis
+      - postgres
+      - onprem
+    ports:
+      - "8000:8000"
+
+  worker:
+    build: .
+    command: python -m worker.main
+    env_file: .env
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      DATABASE_URL: postgresql://rag:rag@postgres:5432/rag
+      ONPREM_SERVICE_URL: http://onprem:8001
+    depends_on:
+      - redis
+      - postgres
+      - onprem
+
+volumes:
+  postgres_data:
